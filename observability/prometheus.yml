@@ -1,0 +1,12 @@
+global:
+  scrape_interval: 5s
+
+scrape_configs:
+  - job_name: market-data
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets:
+          - feed-simulator:8083
+          - ingest-service:8081
+          - query-service:8082
+          - gateway:8080

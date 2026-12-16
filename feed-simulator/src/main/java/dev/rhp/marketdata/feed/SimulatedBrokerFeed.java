@@ -4,7 +4,7 @@ import dev.rhp.marketdata.common.Topics;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
-import java.util.random.RandomGenerator;
+import java.util.SplittableRandom;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -24,7 +24,9 @@ class SimulatedBrokerFeed {
                         @Value("${feed.bad-record-rate:0.02}") double badRecordRate) {
         this.kafka = kafka;
         this.json = json;
-        this.generator = new QuoteGenerator(RandomGenerator.getDefault(), Clock.systemUTC(), badRecordRate);
+        // SplittableRandom lives in java.base; RandomGenerator.getDefault() needs the jdk.random
+        // module, which slim runtime images can leave out.
+        this.generator = new QuoteGenerator(new SplittableRandom(), Clock.systemUTC(), badRecordRate);
         this.published = Counter.builder("quotes.published").description("Raw quotes sent to Kafka").register(meters);
     }
 

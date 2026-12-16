@@ -1,0 +1,3 @@
+dependencies {
+    // Plain Java on purpose: the domain model and validation have no framework dependency.
+}

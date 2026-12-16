@@ -5,7 +5,7 @@ spring:
     globalcors:
       cors-configurations:
         '[/**]':
-          allowed-origins: "http://localhost:5173"
+          allowed-origins: ${DASHBOARD_ORIGIN:http://localhost:5173}
           allowed-methods: GET
     routes:
       - id: quotes
@@ -17,12 +17,23 @@ spring:
             args:
               name: quotes
               fallbackUri: forward:/fallback/quotes
+              # Count server errors as failures too, not only connection errors and timeouts.
+              statusCodes:
+                - 500
+                - 502
+                - 503
+                - 504
 resilience4j:
   circuitbreaker.instances.quotes:
+    sliding-window-type: COUNT_BASED
     sliding-window-size: 20
+    minimum-number-of-calls: 10
     failure-rate-threshold: 50
     wait-duration-in-open-state: 10s
     permitted-number-of-calls-in-half-open-state: 3
+    automatic-transition-from-open-to-half-open-enabled: true
   timelimiter.instances.quotes:
     timeout-duration: 2s
-management.endpoints.web.exposure.include: health,circuitbreakers
+management:
+  endpoints.web.exposure.include: health,circuitbreakers,metrics,prometheus
+  health.circuitbreakers.enabled: true

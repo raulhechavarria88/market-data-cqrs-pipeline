@@ -49,6 +49,10 @@ services:
   feed-simulator:
     <<: *service
     build: { context: ., dockerfile: docker/Dockerfile, args: { MODULE: feed-simulator } }
+    environment:
+      KAFKA_BOOTSTRAP: kafka:19092
+      # Milliseconds between quotes; 2 gives about 500 quotes per second.
+      FEED_INTERVALMS: ${FEED_INTERVALMS:-100}
     ports: ["8083:8083"]
 
   ingest-service:

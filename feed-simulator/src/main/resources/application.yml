@@ -1,0 +1,12 @@
+spring:
+  application.name: feed-simulator
+  threads.virtual.enabled: true
+  main.keep-alive: true  # virtual scheduler threads are daemons; keep the JVM up
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+feed:
+  interval-ms: 100
+  bad-record-rate: 0.02

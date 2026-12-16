@@ -8,7 +8,12 @@ spring:
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
     consumer:
+      group-id: query-projection
       auto-offset-reset: earliest
+      # Only see events from committed ingest transactions.
+      isolation-level: read-committed
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
-management.endpoints.web.exposure.include: health,metrics
+read-model:
+  candle-retention: PT4H
+management.endpoints.web.exposure.include: health,metrics,prometheus

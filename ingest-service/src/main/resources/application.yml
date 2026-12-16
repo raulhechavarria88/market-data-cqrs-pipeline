@@ -5,10 +5,15 @@ spring:
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
     consumer:
+      group-id: ingest
       auto-offset-reset: earliest
+      isolation-level: read-committed
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
     producer:
+      # Makes the KafkaTemplate transactional; Spring Boot then runs the listener in a transaction
+      # that also commits the consumed offsets (read-process-write, exactly once).
+      transaction-id-prefix: ingest-tx-
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
       value-serializer: org.apache.kafka.common.serialization.StringSerializer
 management.endpoints.web.exposure.include: health,metrics,prometheus

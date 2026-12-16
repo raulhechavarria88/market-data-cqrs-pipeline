@@ -1,0 +1,15 @@
+// End-to-end tests: start the real service images with Docker Compose and drive them through the gateway.
+dependencies {
+    testImplementation 'org.testcontainers:testcontainers'
+    testImplementation 'org.testcontainers:testcontainers-junit-jupiter'
+    testImplementation 'org.awaitility:awaitility'
+    testImplementation 'tools.jackson.core:jackson-databind'
+}
+
+tasks.named('test') {
+    // The compose file builds images from the services' boot jars.
+    dependsOn ':feed-simulator:bootJar', ':ingest-service:bootJar', ':query-service:bootJar', ':gateway:bootJar'
+    systemProperty 'compose.file', rootProject.file('docker-compose.yml').absolutePath
+    // Slow and needs Docker: run with ./gradlew :e2e-tests:test, not as part of every build.
+    onlyIf { gradle.startParameter.taskNames.any { it.startsWith(':e2e-tests') } }
+}

@@ -37,6 +37,15 @@ resilience4j:
     wait-duration-in-open-state: 10s
     permitted-number-of-calls-in-half-open-state: 3
     automatic-transition-from-open-to-half-open-enabled: true
+    # Shedding load at the bulkhead means the gateway is busy, not that the query service is
+    # failing, so it must not count toward opening the circuit.
+    ignore-exceptions:
+      - io.github.resilience4j.bulkhead.BulkheadFullException
+  # Spring Cloud CircuitBreaker puts a semaphore bulkhead in front of every breaker. Its default
+  # of 25 concurrent calls rejects traffic well below what the query service can serve.
+  bulkhead.instances.quotes:
+    max-concurrent-calls: 200
+    max-wait-duration: 0
   timelimiter.instances.quotes:
     timeout-duration: 2s
 management:

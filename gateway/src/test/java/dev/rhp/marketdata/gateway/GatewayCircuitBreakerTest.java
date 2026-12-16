@@ -18,8 +18,11 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -31,11 +34,14 @@ import org.springframework.test.context.DynamicPropertySource;
 
 /** Runs the gateway against a stub query service whose behaviour each test controls. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = "resilience4j.circuitbreaker.instances.quotes.wait-duration-in-open-state=1h")
+        properties = {
+            "resilience4j.circuitbreaker.instances.quotes.wait-duration-in-open-state=1h",
+            "resilience4j.bulkhead.instances.quotes.max-concurrent-calls=5"
+        })
 class GatewayCircuitBreakerTest {
 
     /** What the stub does with the next /api/quotes request. */
-    enum Mode { OK, FAIL, SLOW }
+    enum Mode { OK, FAIL, SLOW, BUSY }
 
     static final AtomicReference<Mode> mode = new AtomicReference<>(Mode.OK);
     static final HttpServer stub = startStub();
@@ -105,6 +111,22 @@ class GatewayCircuitBreakerTest {
     }
 
     @Test
+    void shedsExcessConcurrentCallsWithoutOpeningTheCircuit() throws Exception {
+        mode.set(Mode.BUSY);
+
+        List<CompletableFuture<HttpResponse<String>>> calls = IntStream.range(0, 30)
+                .mapToObj(i -> http.sendAsync(HttpRequest.newBuilder(uri("/api/quotes")).build(),
+                        HttpResponse.BodyHandlers.ofString()))
+                .toList();
+        var statuses = calls.stream().map(CompletableFuture::join).map(HttpResponse::statusCode).toList();
+
+        assertThat(statuses).contains(200, 503);
+        assertThat(breakers.circuitBreaker("quotes").getState()).isEqualTo(CircuitBreaker.State.CLOSED);
+        mode.set(Mode.OK);
+        assertThat(get("/api/quotes").statusCode()).isEqualTo(200);
+    }
+
+    @Test
     void keepsServerSentEventStreamsOpenPastTheTimeLimit() throws Exception {
         var response = http.send(HttpRequest.newBuilder(uri("/api/quotes/stream")).build(),
                 HttpResponse.BodyHandlers.ofInputStream());
@@ -144,6 +166,10 @@ class GatewayCircuitBreakerTest {
             case FAIL -> respond(exchange, 500, "boom");
             case SLOW -> {
                 sleep(Duration.ofSeconds(5));
+                respond(exchange, 200, "[]");
+            }
+            case BUSY -> {
+                sleep(Duration.ofMillis(500));
                 respond(exchange, 200, "[]");
             }
             case OK -> respond(exchange, 200, "[{\"symbol\":\"AAPL\"}]");

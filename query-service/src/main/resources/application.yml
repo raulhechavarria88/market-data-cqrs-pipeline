@@ -17,3 +17,4 @@ spring:
 read-model:
   candle-retention: PT4H
 management.endpoints.web.exposure.include: health,metrics,prometheus
+management.metrics.tags.application: ${spring.application.name}

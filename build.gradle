@@ -35,4 +35,9 @@ subprojects {
     }
 
     tasks.withType(Test).configureEach { useJUnitPlatform() }
+
+    // Services ship only the executable jar; skip the extra plain jar.
+    plugins.withId('org.springframework.boot') {
+        tasks.named('jar') { enabled = false }
+    }
 }

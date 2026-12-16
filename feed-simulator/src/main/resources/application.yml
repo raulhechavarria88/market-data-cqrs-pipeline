@@ -1,7 +1,7 @@
+server.port: 8083
 spring:
   application.name: feed-simulator
   threads.virtual.enabled: true
-  main.keep-alive: true  # virtual scheduler threads are daemons; keep the JVM up
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
     producer:
@@ -10,3 +10,5 @@ spring:
 feed:
   interval-ms: 100
   bad-record-rate: 0.02
+management.endpoints.web.exposure.include: health,metrics,prometheus
+management.metrics.tags.application: ${spring.application.name}

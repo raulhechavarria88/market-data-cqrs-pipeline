@@ -1,6 +1,8 @@
 package dev.rhp.marketdata.feed;
 
 import dev.rhp.marketdata.common.Topics;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
 import java.util.random.RandomGenerator;
 import org.springframework.beans.factory.annotation.Value;
@@ -16,12 +18,14 @@ class SimulatedBrokerFeed {
     private final KafkaTemplate<String, String> kafka;
     private final JsonMapper json;
     private final QuoteGenerator generator;
+    private final Counter published;
 
-    SimulatedBrokerFeed(KafkaTemplate<String, String> kafka, JsonMapper json,
+    SimulatedBrokerFeed(KafkaTemplate<String, String> kafka, JsonMapper json, MeterRegistry meters,
                         @Value("${feed.bad-record-rate:0.02}") double badRecordRate) {
         this.kafka = kafka;
         this.json = json;
         this.generator = new QuoteGenerator(RandomGenerator.getDefault(), Clock.systemUTC(), badRecordRate);
+        this.published = Counter.builder("quotes.published").description("Raw quotes sent to Kafka").register(meters);
     }
 
     // Scheduled tasks for one method never overlap, so the generator is only used from one thread.
@@ -29,5 +33,6 @@ class SimulatedBrokerFeed {
     void publish() {
         var raw = generator.next();
         kafka.send(Topics.RAW, raw.symbol(), json.writeValueAsString(raw));
+        published.increment();
     }
 }

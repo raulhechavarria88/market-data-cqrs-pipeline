@@ -31,8 +31,12 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -42,7 +46,16 @@ import tools.jackson.databind.json.JsonMapper;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Testcontainers
+@Import(QueryServiceIT.Jwts.class)
 class QueryServiceIT {
+
+    @TestConfiguration
+    static class Jwts {
+        @Bean
+        JwtDecoder jwtDecoder() {
+            return TestJwts.decoder();
+        }
+    }
 
     @Container
     @ServiceConnection
@@ -121,8 +134,7 @@ class QueryServiceIT {
         var candlesBefore = get("/api/quotes/TSLA/candles?minutes=5").body();
         double projectedBefore = meters.counter("quotes.projected").count();
 
-        var rebuild = http.send(HttpRequest.newBuilder(uri("/admin/read-model/rebuild"))
-                .POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString());
+        var rebuild = rebuild(TestJwts.token("ops", "quotes.admin"));
         assertThat(rebuild.statusCode()).isEqualTo(202);
 
         // Every event in the topic is applied again, and the result is identical.
@@ -131,6 +143,20 @@ class QueryServiceIT {
             assertThat(get("/api/quotes/TSLA").body()).isEqualTo(tslaBefore);
             assertThat(get("/api/quotes/TSLA/candles?minutes=5").body()).isEqualTo(candlesBefore);
         });
+    }
+
+    @Test
+    void rebuildNeedsTheAdminScope() throws Exception {
+        assertThat(rebuild(null).statusCode()).isEqualTo(401);
+        assertThat(rebuild(TestJwts.token("viewer", "quotes.read")).statusCode()).isEqualTo(403);
+    }
+
+    private HttpResponse<String> rebuild(String token) throws Exception {
+        var request = HttpRequest.newBuilder(uri("/admin/read-model/rebuild")).POST(HttpRequest.BodyPublishers.noBody());
+        if (token != null) {
+            request.header("Authorization", "Bearer " + token);
+        }
+        return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
     }
 
     private Quote quote(String symbol, String bid, String ask, long volume, Instant timestamp) {

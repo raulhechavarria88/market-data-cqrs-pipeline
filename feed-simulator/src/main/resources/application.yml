@@ -4,6 +4,9 @@ spring:
   threads.virtual.enabled: true
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+    # Propagate trace context through Kafka record headers.
+    template.observation-enabled: true
+    listener.observation-enabled: true
     producer:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
       value-serializer: org.apache.kafka.common.serialization.StringSerializer
@@ -12,3 +15,8 @@ feed:
   bad-record-rate: 0.02
 management.endpoints.web.exposure.include: health,metrics,prometheus
 management.metrics.tags.application: ${spring.application.name}
+management.tracing.sampling.probability: 1.0
+# Traces always propagate; they are only shipped when a collector is running (compose turns it on).
+management.otlp.tracing.export.enabled: ${OTLP_TRACING_EXPORT:false}
+management.opentelemetry.tracing.export.otlp.endpoint: ${OTLP_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
+management.otlp.metrics.export.enabled: false

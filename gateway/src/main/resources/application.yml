@@ -1,12 +1,26 @@
 server.port: 8080
 spring:
   application.name: gateway
+  data.redis:
+    host: ${REDIS_HOST:localhost}
+    port: 6379
+  security.oauth2.resourceserver.jwt:
+    # Keys come from Keycloak. Issuer is not checked because the token's issuer URL depends on
+    # whether it was requested from the host or from inside Docker.
+    jwk-set-uri: ${JWK_SET_URI:http://localhost:8180/realms/market-data/protocol/openid-connect/certs}
   cloud.gateway.server.webflux:
     globalcors:
       cors-configurations:
         '[/**]':
           allowed-origins: ${DASHBOARD_ORIGIN:http://localhost:5173}
           allowed-methods: GET
+    default-filters:
+      - name: RequestRateLimiter
+        args:
+          key-resolver: "#{@callerKeyResolver}"
+          redis-rate-limiter.replenishRate: ${RATE_LIMIT_PER_SECOND:100}
+          redis-rate-limiter.burstCapacity: ${RATE_LIMIT_BURST:200}
+          redis-rate-limiter.requestedTokens: 1
     routes:
       # Long-lived SSE stream: no time limiter, which would cut every stream after 2 seconds.
       - id: quotes-stream
@@ -28,6 +42,12 @@ spring:
                 - 502
                 - 503
                 - 504
+      # Operational endpoints of the read side. The gateway checks the admin scope first;
+      # the query service checks it again.
+      - id: read-model-admin
+        uri: ${QUERY_SERVICE_URL:http://localhost:8082}
+        predicates:
+          - Path=/admin/**
 resilience4j:
   circuitbreaker.instances.quotes:
     sliding-window-type: COUNT_BASED

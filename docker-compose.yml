@@ -1,6 +1,7 @@
 # Infrastructure only:            docker compose up -d
 # Whole pipeline in containers:   ./gradlew bootJar && docker compose --profile app up -d --build
-# Plus Prometheus and Grafana:    docker compose --profile app --profile observability up -d --build
+# Plus Prometheus, Tempo and Grafana:
+#   OTLP_TRACING_EXPORT=true docker compose --profile app --profile observability up -d --build
 
 x-service: &service
   profiles: [app]
@@ -10,6 +11,8 @@ x-service: &service
     REDIS_HOST: redis
     QUERY_SERVICE_URL: http://query-service:8082
     JWK_SET_URI: http://keycloak:8080/realms/market-data/protocol/openid-connect/certs
+    OTLP_TRACING_EXPORT: ${OTLP_TRACING_EXPORT:-false}
+    OTLP_TRACES_ENDPOINT: http://tempo:4318/v1/traces
   depends_on:
     kafka: { condition: service_healthy }
     redis: { condition: service_healthy }
@@ -69,6 +72,8 @@ services:
     build: { context: ., dockerfile: docker/Dockerfile, args: { MODULE: feed-simulator } }
     environment:
       KAFKA_BOOTSTRAP: kafka:19092
+      OTLP_TRACING_EXPORT: ${OTLP_TRACING_EXPORT:-false}
+      OTLP_TRACES_ENDPOINT: http://tempo:4318/v1/traces
       # Milliseconds between quotes; 2 gives about 500 quotes per second.
       FEED_INTERVALMS: ${FEED_INTERVALMS:-100}
     ports: ["8083:8083"]
@@ -101,6 +106,15 @@ services:
       - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
     ports: ["9090:9090"]
 
+  tempo:
+    profiles: [observability]
+    image: grafana/tempo:2.8.2
+    command: ["-config.file=/etc/tempo.yml"]
+    user: "0"
+    volumes:
+      - ./observability/tempo/tempo.yml:/etc/tempo.yml:ro
+    ports: ["3200:3200"]
+
   grafana:
     profiles: [observability]
     image: grafana/grafana:12.2.0
@@ -112,4 +126,4 @@ services:
       - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
     ports: ["3001:3000"]
-    depends_on: [prometheus]
+    depends_on: [prometheus, tempo]

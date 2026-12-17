@@ -24,16 +24,21 @@ export const options = {
   },
 };
 
+// The gateway rate limits per client. Each virtual user acts as its own client by sending the
+// address a trusted proxy would add.
+const clientHeaders = () => ({ "X-Forwarded-For": `10.0.${Math.floor(__VU / 250)}.${__VU % 250}` });
+
 export default function () {
+  const params = { headers: clientHeaders() };
   const symbol = SYMBOLS[Math.floor(Math.random() * SYMBOLS.length)];
   const roll = Math.random();
   let res;
   if (roll < 0.5) {
-    res = http.get(`${BASE_URL}/api/quotes`, { tags: { name: "all quotes" } });
+    res = http.get(`${BASE_URL}/api/quotes`, { ...params, tags: { name: "all quotes" } });
   } else if (roll < 0.8) {
-    res = http.get(`${BASE_URL}/api/quotes/${symbol}`, { tags: { name: "one quote" } });
+    res = http.get(`${BASE_URL}/api/quotes/${symbol}`, { ...params, tags: { name: "one quote" } });
   } else {
-    res = http.get(`${BASE_URL}/api/quotes/${symbol}/candles?minutes=30`, { tags: { name: "candles" } });
+    res = http.get(`${BASE_URL}/api/quotes/${symbol}/candles?minutes=30`, { ...params, tags: { name: "candles" } });
   }
   check(res, { "status is 200": (r) => r.status === 200 });
 }

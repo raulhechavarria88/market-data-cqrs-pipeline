@@ -7,10 +7,16 @@ import dev.rhp.marketdata.common.Topics;
 import dev.rhp.marketdata.common.ValidationResult;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.tracing.Span;
+import io.micrometer.tracing.Tracer;
+import io.micrometer.tracing.propagation.Propagator;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.common.header.Header;
+import org.apache.kafka.common.header.Headers;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.kafka.annotation.KafkaListener;
@@ -35,26 +41,59 @@ class QuoteCommandHandler {
     private final KafkaTemplate<String, String> kafka;
     private final JsonMapper json;
     private final Clock clock;
+    private final Tracer tracer;
+    private final Propagator propagator;
     private final Counter accepted;
     private final Counter rejected;
 
-    QuoteCommandHandler(QuoteValidator validator, KafkaTemplate<String, String> kafka,
-                        JsonMapper json, Clock clock, MeterRegistry meters) {
+    QuoteCommandHandler(QuoteValidator validator, KafkaTemplate<String, String> kafka, JsonMapper json,
+                        Clock clock, MeterRegistry meters, Tracer tracer, Propagator propagator) {
         this.validator = validator;
         this.kafka = kafka;
         this.json = json;
         this.clock = clock;
+        this.tracer = tracer;
+        this.propagator = propagator;
         this.accepted = Counter.builder("quotes.accepted").description("Raw quotes that passed validation").register(meters);
         this.rejected = Counter.builder("quotes.rejected").description("Raw quotes sent to the dead-letter topic").register(meters);
     }
 
     @KafkaListener(id = "ingest", topics = Topics.RAW, batch = "true")
     void onBatch(List<ConsumerRecord<String, String>> records) {
-        var outcomes = records.stream().map(this::handle).toList();
+        var outcomes = records.stream().map(this::handleTraced).toList();
         long valid = outcomes.stream().filter(Boolean::booleanValue).count();
         accepted.increment(valid);
         rejected.increment(outcomes.size() - valid);
         log.debug("batch size={} accepted={} rejected={}", outcomes.size(), valid, outcomes.size() - valid);
+    }
+
+    /**
+     * Batch listeners get no per-record tracing from Spring Kafka, so each record gets its own span,
+     * continuing the trace from the record's headers. The send inside it carries the trace onward.
+     */
+    private boolean handleTraced(ConsumerRecord<String, String> record) {
+        Span span = propagator.extract(record.headers(), QuoteCommandHandler::header)
+                .name("quotes.raw process")
+                .kind(Span.Kind.CONSUMER)
+                .tag("messaging.system", "kafka")
+                .tag("messaging.destination.name", record.topic())
+                .tag("messaging.kafka.offset", record.offset())
+                .start();
+        try (var scope = tracer.withSpan(span)) {
+            boolean valid = handle(record);
+            span.tag("quote.valid", valid);
+            return valid;
+        } catch (RuntimeException e) {
+            span.error(e);
+            throw e;
+        } finally {
+            span.end();
+        }
+    }
+
+    private static String header(Headers headers, String key) {
+        Header header = headers.lastHeader(key);
+        return header == null ? null : new String(header.value(), StandardCharsets.UTF_8);
     }
 
     /** Publishes one record to the validated or dead-letter topic. Returns true when it was valid. */

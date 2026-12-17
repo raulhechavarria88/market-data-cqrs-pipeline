@@ -40,8 +40,9 @@ class PipelineE2ETest {
 
     @Container
     static final ComposeContainer stack = new ComposeContainer(new File(System.getProperty("compose.file")))
-            .withServices("feed-simulator", "ingest-service", "query-service", "gateway")
+            .withServices("keycloak", "feed-simulator", "ingest-service", "query-service", "gateway")
             .withBuild(true)
+            .withExposedService("keycloak", 8080, Wait.forHttp("/realms/market-data").forStatusCode(200).withStartupTimeout(STARTUP))
             .withExposedService("gateway", 8080, Wait.forHttp("/actuator/health").forStatusCode(200).withStartupTimeout(STARTUP))
             .withExposedService("ingest-service", 8081, Wait.forHttp("/actuator/health").forStatusCode(200).withStartupTimeout(STARTUP))
             .withExposedService("query-service", 8082, Wait.forHttp("/actuator/health").forStatusCode(200).withStartupTimeout(STARTUP));
@@ -91,6 +92,25 @@ class PipelineE2ETest {
 
     @Test
     @Order(5)
+    void rebuildThroughTheGatewayNeedsAnAdminTokenFromKeycloak() throws Exception {
+        var anonymous = post(gateway("/admin/read-model/rebuild"), null);
+        assertThat(anonymous.statusCode()).isEqualTo(401);
+
+        var viewer = post(gateway("/admin/read-model/rebuild"), token("viewer-cli", "viewer-cli-local-secret"));
+        assertThat(viewer.statusCode()).isEqualTo(403);
+
+        var admin = post(gateway("/admin/read-model/rebuild"), token("ops-cli", "ops-cli-local-secret"));
+        assertThat(admin.statusCode()).isEqualTo(202);
+
+        // The replayed read model serves every symbol again.
+        await().atMost(Duration.ofSeconds(60)).untilAsserted(() -> {
+            JsonNode quotes = json.readTree(get(gateway("/api/quotes")).body());
+            assertThat(quotes.valueStream().map(q -> q.get("symbol").asString())).containsExactlyElementsOf(SYMBOLS);
+        });
+    }
+
+    @Test
+    @Order(6)
     void degradesWhileTheQueryServiceIsDownAndRecoversAfterwards() throws Exception {
         var docker = DockerClientFactory.instance().client();
         var queryService = stack.getContainerByServiceName("query-service").orElseThrow().getContainerId();
@@ -109,6 +129,25 @@ class PipelineE2ETest {
         // The breaker half-opens after its wait and closes again once calls succeed.
         await().atMost(Duration.ofSeconds(90)).pollInterval(Duration.ofSeconds(1)).untilAsserted(() ->
                 assertThat(get(gateway("/api/quotes")).statusCode()).isEqualTo(200));
+    }
+
+    private String token(String clientId, String secret) throws Exception {
+        var uri = URI.create("http://%s:%d/realms/market-data/protocol/openid-connect/token".formatted(
+                stack.getServiceHost("keycloak", 8080), stack.getServicePort("keycloak", 8080)));
+        var form = "grant_type=client_credentials&client_id=%s&client_secret=%s".formatted(clientId, secret);
+        var response = http.send(HttpRequest.newBuilder(uri)
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .POST(HttpRequest.BodyPublishers.ofString(form)).build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).isEqualTo(200);
+        return json.readTree(response.body()).get("access_token").asString();
+    }
+
+    private HttpResponse<String> post(URI uri, String token) throws Exception {
+        var request = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(10)).POST(HttpRequest.BodyPublishers.noBody());
+        if (token != null) {
+            request.header("Authorization", "Bearer " + token);
+        }
+        return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
     }
 
     private double metric(String service, int port, String name) throws Exception {

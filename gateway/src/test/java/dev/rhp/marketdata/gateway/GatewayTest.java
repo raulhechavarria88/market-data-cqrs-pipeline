@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterAll;
@@ -28,23 +29,48 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
 
 /** Runs the gateway against a stub query service whose behaviour each test controls. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
             "resilience4j.circuitbreaker.instances.quotes.wait-duration-in-open-state=1h",
-            "resilience4j.bulkhead.instances.quotes.max-concurrent-calls=5"
+            "resilience4j.bulkhead.instances.quotes.max-concurrent-calls=5",
+            "RATE_LIMIT_PER_SECOND=1",
+            "RATE_LIMIT_BURST=40"
         })
-class GatewayCircuitBreakerTest {
+@Testcontainers
+@Import(GatewayTest.Jwts.class)
+class GatewayTest {
 
     /** What the stub does with the next /api/quotes request. */
     enum Mode { OK, FAIL, SLOW, BUSY }
 
+    @Container
+    @ServiceConnection(name = "redis")
+    static final GenericContainer<?> redis = new GenericContainer<>("redis:8-alpine").withExposedPorts(6379);
+
     static final AtomicReference<Mode> mode = new AtomicReference<>(Mode.OK);
     static final HttpServer stub = startStub();
+    static final AtomicInteger clients = new AtomicInteger();
+
+    @TestConfiguration
+    static class Jwts {
+        @Bean
+        ReactiveJwtDecoder jwtDecoder() {
+            return TestJwts.decoder();
+        }
+    }
 
     @DynamicPropertySource
     static void routeToStub(DynamicPropertyRegistry registry) {
@@ -59,10 +85,14 @@ class GatewayCircuitBreakerTest {
 
     private final HttpClient http = HttpClient.newHttpClient();
 
+    /** Each test calls from its own client address, so rate limits never leak between tests. */
+    private String clientIp;
+
     @BeforeEach
     void reset() {
         mode.set(Mode.OK);
         breakers.circuitBreaker("quotes").reset();
+        clientIp = "10.0.0." + clients.incrementAndGet();
     }
 
     @AfterAll
@@ -115,21 +145,58 @@ class GatewayCircuitBreakerTest {
         mode.set(Mode.BUSY);
 
         List<CompletableFuture<HttpResponse<String>>> calls = IntStream.range(0, 30)
-                .mapToObj(i -> http.sendAsync(HttpRequest.newBuilder(uri("/api/quotes")).build(),
-                        HttpResponse.BodyHandlers.ofString()))
+                .mapToObj(i -> http.sendAsync(request("/api/quotes").build(), HttpResponse.BodyHandlers.ofString()))
                 .toList();
         var statuses = calls.stream().map(CompletableFuture::join).map(HttpResponse::statusCode).toList();
 
-        assertThat(statuses).contains(200, 503);
+        assertThat(statuses).contains(200, 503).doesNotContain(429);
         assertThat(breakers.circuitBreaker("quotes").getState()).isEqualTo(CircuitBreaker.State.CLOSED);
         mode.set(Mode.OK);
         assertThat(get("/api/quotes").statusCode()).isEqualTo(200);
     }
 
     @Test
+    void rateLimitsEachClientSeparately() throws Exception {
+        var statuses = new ArrayList<Integer>();
+        for (int i = 0; i < 60; i++) {
+            statuses.add(get("/api/quotes").statusCode());
+        }
+
+        assertThat(statuses).contains(200, 429);
+        assertThat(statuses.subList(0, 40)).containsOnly(200);
+
+        // Another client still has its full allowance.
+        clientIp = "10.0.1." + clients.incrementAndGet();
+        var other = get("/api/quotes");
+        assertThat(other.statusCode()).isEqualTo(200);
+        assertThat(other.headers().firstValue("X-RateLimit-Remaining")).isPresent();
+    }
+
+    @Test
+    void adminRoutesRequireTheAdminScope() throws Exception {
+        assertThat(post("/admin/read-model/rebuild", null).statusCode()).isEqualTo(401);
+        assertThat(post("/admin/read-model/rebuild", TestJwts.token("viewer", "quotes.read")).statusCode())
+                .isEqualTo(403);
+        assertThat(post("/admin/read-model/rebuild", "not-a-jwt").statusCode()).isEqualTo(401);
+
+        var allowed = post("/admin/read-model/rebuild", TestJwts.token("ops", "quotes.admin"));
+        assertThat(allowed.statusCode()).isEqualTo(202);
+        assertThat(allowed.body()).contains("replaying");
+    }
+
+    @Test
+    void actuatorDetailsAreAdminOnlyButHealthIsPublic() throws Exception {
+        assertThat(get("/actuator/health").statusCode()).isEqualTo(200);
+        assertThat(get("/actuator/circuitbreakers").statusCode()).isEqualTo(401);
+        var withToken = http.send(request("/actuator/circuitbreakers")
+                .header("Authorization", "Bearer " + TestJwts.token("ops", "quotes.admin")).build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(withToken.statusCode()).isEqualTo(200);
+    }
+
+    @Test
     void keepsServerSentEventStreamsOpenPastTheTimeLimit() throws Exception {
-        var response = http.send(HttpRequest.newBuilder(uri("/api/quotes/stream")).build(),
-                HttpResponse.BodyHandlers.ofInputStream());
+        var response = http.send(request("/api/quotes/stream").build(), HttpResponse.BodyHandlers.ofInputStream());
         assertThat(response.statusCode()).isEqualTo(200);
 
         try (var lines = new BufferedReader(new InputStreamReader(response.body(), StandardCharsets.UTF_8))) {
@@ -140,20 +207,30 @@ class GatewayCircuitBreakerTest {
         }
     }
 
-    private HttpResponse<String> get(String path) throws Exception {
-        return http.send(HttpRequest.newBuilder(uri(path)).build(), HttpResponse.BodyHandlers.ofString());
+    private HttpRequest.Builder request(String path) {
+        return HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                .header("X-Forwarded-For", clientIp);
     }
 
-    private URI uri(String path) {
-        return URI.create("http://localhost:" + port + path);
+    private HttpResponse<String> get(String path) throws Exception {
+        return http.send(request(path).build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpResponse<String> post(String path, String token) throws Exception {
+        var builder = request(path).POST(HttpRequest.BodyPublishers.noBody());
+        if (token != null) {
+            builder.header("Authorization", "Bearer " + token);
+        }
+        return http.send(builder.build(), HttpResponse.BodyHandlers.ofString());
     }
 
     private static HttpServer startStub() {
         try {
             var server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
             server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
-            server.createContext("/api/quotes/stream", GatewayCircuitBreakerTest::stream);
-            server.createContext("/api/quotes", GatewayCircuitBreakerTest::quotes);
+            server.createContext("/api/quotes/stream", GatewayTest::stream);
+            server.createContext("/api/quotes", GatewayTest::quotes);
+            server.createContext("/admin/read-model/rebuild", exchange -> respond(exchange, 202, "{\"status\":\"replaying\"}"));
             server.start();
             return server;
         } catch (IOException e) {

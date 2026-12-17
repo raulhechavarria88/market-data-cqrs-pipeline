@@ -75,6 +75,7 @@ class GatewayTest {
     @DynamicPropertySource
     static void routeToStub(DynamicPropertyRegistry registry) {
         registry.add("QUERY_SERVICE_URL", () -> "http://localhost:" + stub.getAddress().getPort());
+        registry.add("INGEST_SERVICE_URL", () -> "http://localhost:" + stub.getAddress().getPort());
     }
 
     @LocalServerPort
@@ -185,6 +186,16 @@ class GatewayTest {
     }
 
     @Test
+    void routesDeadLetterOperationsWithTheAdminScope() throws Exception {
+        assertThat(get("/admin/dead-letters").statusCode()).isEqualTo(401);
+        var response = http.send(request("/admin/dead-letters")
+                .header("Authorization", "Bearer " + TestJwts.token("ops", "quotes.admin")).build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.body()).isEqualTo("[]");
+    }
+
+    @Test
     void actuatorDetailsAreAdminOnlyButHealthIsPublic() throws Exception {
         assertThat(get("/actuator/health").statusCode()).isEqualTo(200);
         assertThat(get("/actuator/circuitbreakers").statusCode()).isEqualTo(401);
@@ -231,6 +242,7 @@ class GatewayTest {
             server.createContext("/api/quotes/stream", GatewayTest::stream);
             server.createContext("/api/quotes", GatewayTest::quotes);
             server.createContext("/admin/read-model/rebuild", exchange -> respond(exchange, 202, "{\"status\":\"replaying\"}"));
+            server.createContext("/admin/dead-letters", exchange -> respond(exchange, 200, "[]"));
             server.start();
             return server;
         } catch (IOException e) {

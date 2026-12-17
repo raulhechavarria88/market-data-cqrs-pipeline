@@ -10,6 +10,7 @@ x-service: &service
     KAFKA_BOOTSTRAP: kafka:19092
     REDIS_HOST: redis
     QUERY_SERVICE_URL: http://query-service:8082
+    INGEST_SERVICE_URL: http://ingest-service:8081
     JWK_SET_URI: http://keycloak:8080/realms/market-data/protocol/openid-connect/certs
     OTLP_TRACING_EXPORT: ${OTLP_TRACING_EXPORT:-false}
     OTLP_TRACES_ENDPOINT: http://tempo:4318/v1/traces

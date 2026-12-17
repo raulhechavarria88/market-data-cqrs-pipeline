@@ -42,6 +42,11 @@ spring:
                 - 502
                 - 503
                 - 504
+      # Dead letters belong to the write side.
+      - id: dead-letters-admin
+        uri: ${INGEST_SERVICE_URL:http://localhost:8081}
+        predicates:
+          - Path=/admin/dead-letters/**,/admin/dead-letters
       # Operational endpoints of the read side. The gateway checks the admin scope first;
       # the query service checks it again.
       - id: read-model-admin

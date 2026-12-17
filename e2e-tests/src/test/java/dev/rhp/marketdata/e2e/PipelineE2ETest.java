@@ -61,11 +61,20 @@ class PipelineE2ETest {
 
     @Test
     @Order(2)
-    void badRecordsAreRejectedWithoutStoppingThePipeline() {
+    void badRecordsAreRejectedWithoutStoppingThePipeline() throws Exception {
+        var admin = token("ops-cli", "ops-cli-local-secret");
         await().atMost(Duration.ofSeconds(60)).untilAsserted(() -> {
-            assertThat(metric("ingest-service", 8081, "quotes.rejected")).isPositive();
-            assertThat(metric("ingest-service", 8081, "quotes.accepted")).isGreaterThan(metric("ingest-service", 8081, "quotes.rejected"));
+            assertThat(metric("ingest-service", 8081, "quotes.rejected", admin)).isPositive();
+            assertThat(metric("ingest-service", 8081, "quotes.accepted", admin))
+                    .isGreaterThan(metric("ingest-service", 8081, "quotes.rejected", admin));
         });
+
+        // The rejects can be inspected through the gateway.
+        var deadLetters = http.send(HttpRequest.newBuilder(gateway("/admin/dead-letters?limit=5"))
+                .header("Authorization", "Bearer " + admin).build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(deadLetters.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(deadLetters.body()).valueStream().map(n -> n.at("/letter/reason").asString()))
+                .isNotEmpty().allSatisfy(reason -> assertThat(reason).isNotBlank());
     }
 
     @Test
@@ -150,10 +159,12 @@ class PipelineE2ETest {
         return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
     }
 
-    private double metric(String service, int port, String name) throws Exception {
+    private double metric(String service, int port, String name, String token) throws Exception {
         var uri = URI.create("http://%s:%d/actuator/metrics/%s".formatted(
                 stack.getServiceHost(service, port), stack.getServicePort(service, port), name));
-        JsonNode body = json.readTree(get(uri).body());
+        var response = http.send(HttpRequest.newBuilder(uri).header("Authorization", "Bearer " + token).build(),
+                HttpResponse.BodyHandlers.ofString());
+        JsonNode body = json.readTree(response.body());
         return body.get("measurements").get(0).get("value").asDouble();
     }
 

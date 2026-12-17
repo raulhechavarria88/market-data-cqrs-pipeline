@@ -9,6 +9,7 @@ x-service: &service
     KAFKA_BOOTSTRAP: kafka:19092
     REDIS_HOST: redis
     QUERY_SERVICE_URL: http://query-service:8082
+    JWK_SET_URI: http://keycloak:8080/realms/market-data/protocol/openid-connect/certs
   depends_on:
     kafka: { condition: service_healthy }
     redis: { condition: service_healthy }
@@ -45,6 +46,23 @@ services:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       retries: 10
+
+  keycloak:
+    profiles: [app]
+    image: keycloak/keycloak:26.4
+    command: ["start-dev", "--import-realm"]
+    environment:
+      # Local development only: the realm file holds fixed client secrets.
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      KC_HEALTH_ENABLED: "true"
+    volumes:
+      - ./keycloak/market-data-realm.json:/opt/keycloak/data/import/market-data-realm.json:ro
+    ports: ["8180:8080"]
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/localhost/9000 && printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q UP <&3"]
+      interval: 5s
+      retries: 30
 
   feed-simulator:
     <<: *service

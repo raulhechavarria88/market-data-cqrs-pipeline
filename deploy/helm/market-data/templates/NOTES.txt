@@ -1,0 +1,11 @@
+Market data pipeline {{ .Chart.AppVersion }} is deployed as release {{ .Release.Name }}.
+
+It expects Kafka, Redis, the schema registry and Keycloak at:
+  Kafka:            {{ .Values.infrastructure.kafkaBootstrap }}
+  Redis:            {{ .Values.infrastructure.redisHost }}
+  Schema registry:  {{ .Values.infrastructure.schemaRegistryUrl }}
+  JWKs:             {{ .Values.infrastructure.jwkSetUri }}
+
+Try the API:
+  kubectl port-forward svc/{{ .Release.Name }}-gateway 8080:{{ (index .Values.services "gateway").port }}
+  curl localhost:8080/api/quotes

@@ -1,0 +1,50 @@
+{{- if .Values.dashboard.enabled }}
+{{- $ctx := dict "root" . "name" "dashboard" }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "market-data.fullname" $ctx }}
+  labels:
+    {{- include "market-data.labels" . | nindent 4 }}
+    app.kubernetes.io/name: dashboard
+spec:
+  replicas: {{ .Values.dashboard.replicas }}
+  selector:
+    matchLabels:
+      {{- include "market-data.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "market-data.labels" . | nindent 8 }}
+        app.kubernetes.io/name: dashboard
+    spec:
+      containers:
+        - name: dashboard
+          image: {{ include "market-data.image" $ctx }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.dashboard.port }}
+          env:
+            - name: GATEWAY_URL
+              value: {{ printf "http://%s:%v" (include "market-data.fullname" (dict "root" . "name" "gateway")) (index .Values.services "gateway").port | quote }}
+          readinessProbe:
+            httpGet: { path: /, port: http }
+          resources:
+            {{- toYaml .Values.dashboard.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "market-data.fullname" $ctx }}
+  labels:
+    {{- include "market-data.labels" . | nindent 4 }}
+    app.kubernetes.io/name: dashboard
+spec:
+  selector:
+    {{- include "market-data.selector" $ctx | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.dashboard.port }}
+      targetPort: http
+{{- end }}

@@ -1,0 +1,103 @@
+# Images are published by CI to GitHub Container Registry.
+image:
+  registry: ghcr.io/raulhechavarria88/market-data-cqrs-pipeline
+  # Defaults to the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+# Infrastructure the services connect to. The chart does not install it; point these at your
+# Kafka, Redis, schema registry, Keycloak and OpenTelemetry collector.
+infrastructure:
+  kafkaBootstrap: kafka:9092
+  redisHost: redis
+  schemaRegistryUrl: http://schema-registry:8080/apis/registry/v3
+  jwkSetUri: http://keycloak:8080/realms/market-data/protocol/openid-connect/certs
+  otlp:
+    enabled: false
+    tracesEndpoint: http://otel-collector:4318/v1/traces
+
+# Settings shared by every Java service.
+java:
+  extraEnv: {}
+  podSecurityContext:
+    runAsNonRoot: true
+    # The uid and gid the service images create (docker/Dockerfile).
+    runAsUser: 10001
+    runAsGroup: 10001
+    fsGroup: 10001
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: [ALL]
+
+services:
+  feed-simulator:
+    enabled: true
+    port: 8083
+    replicas: 1
+    env:
+      FEED_INTERVALMS: "100"
+    resources:
+      requests: { cpu: 100m, memory: 256Mi }
+      limits: { memory: 512Mi }
+
+  ingest-service:
+    enabled: true
+    port: 8081
+    # Up to the partition count of quotes.raw (3); more replicas would sit idle.
+    replicas: 2
+    resources:
+      requests: { cpu: 250m, memory: 384Mi }
+      limits: { memory: 768Mi }
+
+  query-service:
+    enabled: true
+    port: 8082
+    # Live updates reach every replica through Redis pub/sub. Rebuilding the read model needs the
+    # projection's consumer group to be empty: scale to one replica first.
+    replicas: 2
+    resources:
+      requests: { cpu: 250m, memory: 384Mi }
+      limits: { memory: 768Mi }
+    autoscaling:
+      enabled: false
+      minReplicas: 2
+      maxReplicas: 6
+      targetCPUUtilizationPercentage: 70
+
+  gateway:
+    enabled: true
+    port: 8080
+    replicas: 2
+    env:
+      RATE_LIMIT_PER_SECOND: "100"
+      RATE_LIMIT_BURST: "200"
+    resources:
+      requests: { cpu: 250m, memory: 384Mi }
+      limits: { memory: 768Mi }
+    autoscaling:
+      enabled: false
+      minReplicas: 2
+      maxReplicas: 6
+      targetCPUUtilizationPercentage: 70
+
+dashboard:
+  enabled: true
+  port: 80
+  replicas: 1
+  resources:
+    requests: { cpu: 50m, memory: 32Mi }
+    limits: { memory: 64Mi }
+
+# Exposes the dashboard (and the API, which the dashboard's nginx forwards to the gateway).
+ingress:
+  enabled: false
+  className: ""
+  host: market-data.local
+  annotations: {}
+  tls: []
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1

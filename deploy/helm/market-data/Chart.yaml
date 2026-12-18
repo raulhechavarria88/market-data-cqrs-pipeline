@@ -1,0 +1,9 @@
+apiVersion: v2
+name: market-data
+description: Market data CQRS pipeline (feed simulator, ingest, query, gateway, dashboard)
+type: application
+version: 0.2.0
+appVersion: "0.2.0"
+home: https://github.com/raulhechavarria88/market-data-cqrs-pipeline
+sources:
+  - https://github.com/raulhechavarria88/market-data-cqrs-pipeline

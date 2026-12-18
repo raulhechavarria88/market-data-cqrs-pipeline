@@ -1,0 +1,140 @@
+{{- $root := . -}}
+{{- $infra := .Values.infrastructure -}}
+{{- range $name, $svc := .Values.services }}
+{{- if $svc.enabled }}
+{{- $ctx := dict "root" $root "name" $name }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "market-data.fullname" $ctx }}
+  labels:
+    {{- include "market-data.labels" $root | nindent 4 }}
+    app.kubernetes.io/name: {{ $name }}
+spec:
+  {{- if not (and $svc.autoscaling $svc.autoscaling.enabled) }}
+  replicas: {{ $svc.replicas }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "market-data.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "market-data.labels" $root | nindent 8 }}
+        app.kubernetes.io/name: {{ $name }}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: {{ $svc.port | quote }}
+        prometheus.io/path: /actuator/prometheus
+    spec:
+      securityContext:
+        {{- toYaml $root.Values.java.podSecurityContext | nindent 8 }}
+      containers:
+        - name: {{ $name }}
+          image: {{ include "market-data.image" $ctx }}
+          imagePullPolicy: {{ $root.Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ $svc.port }}
+          env:
+            - name: KAFKA_BOOTSTRAP
+              value: {{ $infra.kafkaBootstrap | quote }}
+            - name: REDIS_HOST
+              value: {{ $infra.redisHost | quote }}
+            - name: SCHEMA_REGISTRY_URL
+              value: {{ $infra.schemaRegistryUrl | quote }}
+            - name: JWK_SET_URI
+              value: {{ $infra.jwkSetUri | quote }}
+            - name: QUERY_SERVICE_URL
+              value: {{ printf "http://%s:%v" (include "market-data.fullname" (dict "root" $root "name" "query-service")) (index $root.Values.services "query-service").port | quote }}
+            - name: INGEST_SERVICE_URL
+              value: {{ printf "http://%s:%v" (include "market-data.fullname" (dict "root" $root "name" "ingest-service")) (index $root.Values.services "ingest-service").port | quote }}
+            - name: OTLP_TRACING_EXPORT
+              value: {{ $infra.otlp.enabled | quote }}
+            - name: OTLP_TRACES_ENDPOINT
+              value: {{ $infra.otlp.tracesEndpoint | quote }}
+            {{- range $key, $value := $svc.env }}
+            - name: {{ $key }}
+              value: {{ $value | quote }}
+            {{- end }}
+            {{- range $key, $value := $root.Values.java.extraEnv }}
+            - name: {{ $key }}
+              value: {{ $value | quote }}
+            {{- end }}
+          # Spring Boot turns on the liveness and readiness groups when it runs on Kubernetes.
+          startupProbe:
+            httpGet: { path: /actuator/health/liveness, port: http }
+            periodSeconds: 5
+            failureThreshold: 36
+          livenessProbe:
+            httpGet: { path: /actuator/health/liveness, port: http }
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: { path: /actuator/health/readiness, port: http }
+            periodSeconds: 5
+          resources:
+            {{- toYaml $svc.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml $root.Values.java.securityContext | nindent 12 }}
+          volumeMounts:
+            # The root filesystem is read-only; the JVM and Tomcat still need a temp directory.
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "market-data.fullname" $ctx }}
+  labels:
+    {{- include "market-data.labels" $root | nindent 4 }}
+    app.kubernetes.io/name: {{ $name }}
+spec:
+  selector:
+    {{- include "market-data.selector" $ctx | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ $svc.port }}
+      targetPort: http
+{{- if and $svc.autoscaling $svc.autoscaling.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "market-data.fullname" $ctx }}
+  labels:
+    {{- include "market-data.labels" $root | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "market-data.fullname" $ctx }}
+  minReplicas: {{ $svc.autoscaling.minReplicas }}
+  maxReplicas: {{ $svc.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ $svc.autoscaling.targetCPUUtilizationPercentage }}
+{{- end }}
+{{- if and $root.Values.podDisruptionBudget.enabled (gt (int $svc.replicas) 1) }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "market-data.fullname" $ctx }}
+  labels:
+    {{- include "market-data.labels" $root | nindent 4 }}
+spec:
+  minAvailable: {{ $root.Values.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "market-data.selector" $ctx | nindent 6 }}
+{{- end }}
+{{- end }}
+{{- end }}

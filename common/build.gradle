@@ -1,3 +1,6 @@
+apply plugin: 'java-library'
+
 dependencies {
-    // Plain Java on purpose: the domain model and validation have no framework dependency.
+    // The event contract is an Avro schema; services exchange GenericRecords built from it.
+    api 'org.apache.avro:avro:1.12.1'
 }

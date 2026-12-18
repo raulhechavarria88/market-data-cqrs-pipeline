@@ -47,8 +47,15 @@ class QuoteValidatorTest {
                 Arguments.of(new RawQuote("AAPL", "1", "2", "3", "yesterday"), "unparseable timestamp"),
                 Arguments.of(new RawQuote("AAPL", "0", "2", "3", TS), "non-positive price"),
                 Arguments.of(new RawQuote("AAPL", "1", "-2", "3", TS), "non-positive price"),
+                Arguments.of(new RawQuote("AAPL", "1.0000001", "2", "3", TS), "too many decimal places"),
                 Arguments.of(new RawQuote("AAPL", "190.00", "189.00", "3", TS), "crossed quote (bid > ask)"),
                 Arguments.of(new RawQuote("AAPL", "1", "2", "-5", TS), "negative volume"));
+    }
+
+    @Test
+    void acceptsSixDecimalPlacesAndTrailingZerosBeyondThem() {
+        assertThat(validator.validate(new RawQuote("AAPL", "1.123456", "2.12345600", "3", TS)))
+                .isInstanceOf(ValidationResult.Valid.class);
     }
 
     @Test

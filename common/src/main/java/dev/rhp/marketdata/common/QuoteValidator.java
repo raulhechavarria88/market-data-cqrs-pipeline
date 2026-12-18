@@ -49,6 +49,10 @@ public final class QuoteValidator {
         if (bid.signum() <= 0 || ask.signum() <= 0) {
             return new ValidationResult.Invalid(raw, "non-positive price");
         }
+        if (bid.stripTrailingZeros().scale() > QuoteEvents.PRICE_SCALE
+                || ask.stripTrailingZeros().scale() > QuoteEvents.PRICE_SCALE) {
+            return new ValidationResult.Invalid(raw, "too many decimal places");
+        }
         if (bid.compareTo(ask) > 0) {
             return new ValidationResult.Invalid(raw, "crossed quote (bid > ask)");
         }

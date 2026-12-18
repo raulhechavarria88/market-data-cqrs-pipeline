@@ -1,0 +1,23 @@
+// One JaCoCo report across every module's unit and integration tests:
+//   ./gradlew :coverage-report:testCodeCoverageReport
+apply plugin: 'jacoco-report-aggregation'
+
+dependencies {
+    jacocoAggregation project(':common')
+    jacocoAggregation project(':feed-simulator')
+    jacocoAggregation project(':ingest-service')
+    jacocoAggregation project(':query-service')
+    jacocoAggregation project(':gateway')
+}
+
+reporting {
+    reports {
+        testCodeCoverageReport(JacocoCoverageReport) {
+            testSuiteName = 'test'
+        }
+    }
+}
+
+tasks.named('check') {
+    dependsOn tasks.named('testCodeCoverageReport', JacocoReport)
+}

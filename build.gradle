@@ -9,7 +9,10 @@ ext {
 
 subprojects {
     apply plugin: 'java'
+    apply plugin: 'jacoco'
     apply plugin: 'io.spring.dependency-management'
+
+    jacoco { toolVersion = '0.8.16' }
 
     group = 'dev.rhp.marketdata'
     version = '0.1.0-SNAPSHOT'

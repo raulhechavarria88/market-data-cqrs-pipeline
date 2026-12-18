@@ -1,2 +1,2 @@
 rootProject.name = 'market-data-cqrs-pipeline'
-include 'common', 'feed-simulator', 'ingest-service', 'query-service', 'gateway', 'e2e-tests'
+include 'common', 'feed-simulator', 'ingest-service', 'query-service', 'gateway', 'e2e-tests', 'coverage-report'

@@ -11,12 +11,14 @@ x-service: &service
     REDIS_HOST: redis
     QUERY_SERVICE_URL: http://query-service:8082
     INGEST_SERVICE_URL: http://ingest-service:8081
+    SCHEMA_REGISTRY_URL: http://schema-registry:8080/apis/registry/v3
     JWK_SET_URI: http://keycloak:8080/realms/market-data/protocol/openid-connect/certs
     OTLP_TRACING_EXPORT: ${OTLP_TRACING_EXPORT:-false}
     OTLP_TRACES_ENDPOINT: http://tempo:4318/v1/traces
   depends_on:
     kafka: { condition: service_healthy }
     redis: { condition: service_healthy }
+    schema-init: { condition: service_completed_successfully }
 
 services:
   kafka:
@@ -50,6 +52,19 @@ services:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       retries: 10
+
+  schema-registry:
+    profiles: [app]
+    image: apicurio/apicurio-registry:3.4.0
+    ports: ["8085:8080"]
+
+  schema-init:
+    profiles: [app]
+    image: curlimages/curl:8.17.0
+    entrypoint: ["/bin/sh", "/init.sh"]
+    volumes:
+      - ./schema-registry/init.sh:/init.sh:ro
+    depends_on: [schema-registry]
 
   keycloak:
     profiles: [app]

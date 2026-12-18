@@ -1,0 +1,13 @@
+{
+  "type": "record",
+  "name": "QuoteValidated",
+  "namespace": "dev.rhp.marketdata.events",
+  "doc": "A broker quote that passed validation. Published to quotes.validated, keyed by symbol.",
+  "fields": [
+    { "name": "symbol", "type": "string", "doc": "Ticker, 1 to 5 upper-case letters" },
+    { "name": "bid", "type": { "type": "bytes", "logicalType": "decimal", "precision": 18, "scale": 6 } },
+    { "name": "ask", "type": { "type": "bytes", "logicalType": "decimal", "precision": 18, "scale": 6 } },
+    { "name": "volume", "type": "long" },
+    { "name": "timestamp", "type": { "type": "long", "logicalType": "timestamp-nanos" }, "doc": "Quote time, UTC" }
+  ]
+}

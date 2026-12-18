@@ -42,6 +42,7 @@ class PipelineE2ETest {
     static final ComposeContainer stack = new ComposeContainer(new File(System.getProperty("compose.file")))
             .withServices("keycloak", "feed-simulator", "ingest-service", "query-service", "gateway")
             .withBuild(true)
+            .withExposedService("schema-registry", 8080, Wait.forHttp("/apis/registry/v3/system/info").forStatusCode(200).withStartupTimeout(STARTUP))
             .withExposedService("keycloak", 8080, Wait.forHttp("/realms/market-data").forStatusCode(200).withStartupTimeout(STARTUP))
             .withExposedService("gateway", 8080, Wait.forHttp("/actuator/health").forStatusCode(200).withStartupTimeout(STARTUP))
             .withExposedService("ingest-service", 8081, Wait.forHttp("/actuator/health").forStatusCode(200).withStartupTimeout(STARTUP))
@@ -79,6 +80,20 @@ class PipelineE2ETest {
 
     @Test
     @Order(3)
+    void theEventSchemaIsRegisteredUnderFullCompatibility() throws Exception {
+        var registry = "http://%s:%d/apis/registry/v3".formatted(
+                stack.getServiceHost("schema-registry", 8080), stack.getServicePort("schema-registry", 8080));
+
+        var rule = json.readTree(get(URI.create(registry + "/admin/rules/COMPATIBILITY")).body());
+        assertThat(rule.get("config").asString()).isEqualTo("FULL");
+
+        var schema = get(URI.create(registry + "/groups/default/artifacts/quotes.validated-value/versions/branch=latest/content"));
+        assertThat(schema.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(schema.body()).get("name").asString()).isEqualTo("QuoteValidated");
+    }
+
+    @Test
+    @Order(4)
     void candlesAreServedForTheCurrentMinute() {
         await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> {
             JsonNode candles = json.readTree(get(gateway("/api/quotes/AAPL/candles?minutes=2")).body());
@@ -88,7 +103,7 @@ class PipelineE2ETest {
     }
 
     @Test
-    @Order(4)
+    @Order(5)
     void streamsQuoteUpdatesThroughTheGateway() throws Exception {
         var response = http.send(HttpRequest.newBuilder(gateway("/api/quotes/stream")).build(),
                 HttpResponse.BodyHandlers.ofInputStream());
@@ -100,7 +115,7 @@ class PipelineE2ETest {
     }
 
     @Test
-    @Order(5)
+    @Order(6)
     void rebuildThroughTheGatewayNeedsAnAdminTokenFromKeycloak() throws Exception {
         var anonymous = post(gateway("/admin/read-model/rebuild"), null);
         assertThat(anonymous.statusCode()).isEqualTo(401);
@@ -119,7 +134,7 @@ class PipelineE2ETest {
     }
 
     @Test
-    @Order(6)
+    @Order(7)
     void degradesWhileTheQueryServiceIsDownAndRecoversAfterwards() throws Exception {
         var docker = DockerClientFactory.instance().client();
         var queryService = stack.getContainerByServiceName("query-service").orElseThrow().getContainerId();

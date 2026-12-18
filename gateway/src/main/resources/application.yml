@@ -76,9 +76,10 @@ resilience4j:
 management:
   endpoints.web.exposure.include: health,circuitbreakers,metrics,prometheus
   health.circuitbreakers.enabled: true
-  tracing.sampling.probability: 1.0
-  # Traces always propagate; they are only shipped when a collector is running (compose turns it on).
-  otlp.tracing.export.enabled: ${OTLP_TRACING_EXPORT:false}
+  tracing:
+    sampling.probability: 1.0
+    # Traces always propagate; they are only shipped when a collector is running (compose turns it on).
+    export.otlp.enabled: ${OTLP_TRACING_EXPORT:false}
   opentelemetry.tracing.export.otlp.endpoint: ${OTLP_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
   otlp.metrics.export.enabled: false
   metrics:

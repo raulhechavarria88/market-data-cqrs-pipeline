@@ -1,10 +1,11 @@
+# Rendered by the nginx image at startup: ${GATEWAY_URL} comes from the environment.
 server {
     listen 80;
     root /usr/share/nginx/html;
 
     # The browser only talks to this origin; nginx forwards API calls to the gateway.
     location /api/ {
-        proxy_pass http://gateway:8080;
+        proxy_pass ${GATEWAY_URL};
         proxy_http_version 1.1;
         proxy_set_header Connection "";
         # The gateway rate limits per client and trusts exactly this one hop.

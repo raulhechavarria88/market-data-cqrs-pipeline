@@ -7,7 +7,7 @@ COPY ${MODULE}/build/libs/${MODULE}-*.jar app.jar
 RUN java -Djarmode=tools -jar app.jar extract --layers --launcher --destination extracted
 
 FROM eclipse-temurin:21-jre-alpine
-RUN addgroup -S app && adduser -S app -G app
+RUN addgroup -S -g 10001 app && adduser -S -u 10001 -G app app
 USER app
 WORKDIR /app
 # Least to most frequently changing, so code changes only rebuild the last layer.

@@ -7,6 +7,10 @@ spring:
   data.redis:
     host: ${REDIS_HOST:localhost}
     port: 6379
+    # Fail fast when Redis is unreachable, so callers get an error (and the gateway's breaker
+    # can open) instead of waiting a minute.
+    connect-timeout: 2s
+    timeout: 2s
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
     # Propagate trace context through Kafka record headers.

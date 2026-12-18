@@ -18,7 +18,12 @@ spring:
       # Only see events from committed ingest transactions.
       isolation-level: read-committed
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
-      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      # Validated events are Avro; the writer's schema is fetched from the registry by id.
+      # A record that cannot be decoded is logged and skipped instead of blocking its partition.
+      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+      properties:
+        spring.deserializer.value.delegate.class: io.apicurio.registry.serde.avro.AvroKafkaDeserializer
+        apicurio.registry.url: ${SCHEMA_REGISTRY_URL:http://localhost:8085/apis/registry/v3}
 read-model:
   candle-retention: PT4H
 management.endpoints.web.exposure.include: health,metrics,prometheus

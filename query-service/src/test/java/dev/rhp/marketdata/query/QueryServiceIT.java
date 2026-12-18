@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 import dev.rhp.marketdata.common.Quote;
+import dev.rhp.marketdata.common.QuoteEvents;
 import dev.rhp.marketdata.common.Topics;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.io.BufferedReader;
@@ -16,6 +17,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -34,6 +36,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
@@ -64,6 +68,14 @@ class QueryServiceIT {
     @Container
     @ServiceConnection(name = "redis")
     static final GenericContainer<?> redis = new GenericContainer<>("redis:8-alpine").withExposedPorts(6379);
+
+    @Container
+    static final SchemaRegistry registry = new SchemaRegistry();
+
+    @DynamicPropertySource
+    static void registryUrl(DynamicPropertyRegistry properties) {
+        properties.add("SCHEMA_REGISTRY_URL", registry::url);
+    }
 
     @LocalServerPort
     int port;
@@ -146,6 +158,23 @@ class QueryServiceIT {
     }
 
     @Test
+    void skipsARecordThatIsNotAValidEventAndKeepsGoing() throws Exception {
+        Map<String, Object> config = Map.of(
+                ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers(),
+                ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class,
+                ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class);
+        try (var producer = new KafkaProducer<String, String>(config)) {
+            // Same key, so same partition: the good event is queued behind the bad one.
+            producer.send(new ProducerRecord<>(Topics.VALIDATED, "GOOG", "not an Avro event"));
+            producer.flush();
+        }
+        publish(quote("GOOG", "170.00", "170.02", 5, Instant.now()));
+
+        await().atMost(Duration.ofSeconds(30)).untilAsserted(() ->
+                assertThat(get("/api/quotes/GOOG").statusCode()).isEqualTo(200));
+    }
+
+    @Test
     void rebuildNeedsTheAdminScope() throws Exception {
         assertThat(rebuild(null).statusCode()).isEqualTo(401);
         assertThat(rebuild(TestJwts.token("viewer", "quotes.read")).statusCode()).isEqualTo(403);
@@ -164,13 +193,13 @@ class QueryServiceIT {
     }
 
     private void publish(Quote... quotes) {
-        Map<String, Object> config = Map.of(
+        var config = new HashMap<String, Object>(Map.of(
                 ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers(),
-                ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class,
-                ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class);
-        try (var producer = new KafkaProducer<String, String>(config)) {
+                ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class));
+        config.putAll(registry.avroProducer());
+        try (var producer = new KafkaProducer<String, Object>(config)) {
             for (var q : quotes) {
-                producer.send(new ProducerRecord<>(Topics.VALIDATED, q.symbol(), json.writeValueAsString(q)));
+                producer.send(new ProducerRecord<>(Topics.VALIDATED, q.symbol(), QuoteEvents.toRecord(q)));
             }
             producer.flush();
         }

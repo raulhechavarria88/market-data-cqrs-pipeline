@@ -1,16 +1,16 @@
 package dev.rhp.marketdata.query;
 
-import dev.rhp.marketdata.common.Quote;
+import dev.rhp.marketdata.common.QuoteEvents;
 import dev.rhp.marketdata.common.Topics;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import java.time.Clock;
 import java.time.Duration;
+import org.apache.avro.generic.GenericRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
-import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Read side of the CQRS split. Projects validated quote events into the Redis read model.
@@ -22,15 +22,13 @@ class QuoteProjection {
     static final String LISTENER_ID = "query-projection";
 
     private final ReadModel readModel;
-    private final JsonMapper json;
     private final Clock clock;
     private final Counter applied;
     private final Counter duplicates;
     private final Timer freshness;
 
-    QuoteProjection(ReadModel readModel, JsonMapper json, Clock clock, MeterRegistry meters) {
+    QuoteProjection(ReadModel readModel, Clock clock, MeterRegistry meters) {
         this.readModel = readModel;
-        this.json = json;
         this.clock = clock;
         this.applied = Counter.builder("quotes.projected").description("Events applied to the read model").register(meters);
         this.duplicates = Counter.builder("quotes.projected.duplicates")
@@ -42,8 +40,8 @@ class QuoteProjection {
     }
 
     @KafkaListener(id = LISTENER_ID, topics = Topics.VALIDATED)
-    void on(ConsumerRecord<String, String> record) {
-        var quote = json.readValue(record.value(), Quote.class);
+    void on(ConsumerRecord<String, GenericRecord> record) {
+        var quote = QuoteEvents.fromRecord(record.value());
         if (readModel.apply(record.partition(), record.offset(), quote) == ReadModel.Applied.DUPLICATE) {
             duplicates.increment();
             return;

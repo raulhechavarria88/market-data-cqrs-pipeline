@@ -1,6 +1,7 @@
 package dev.rhp.marketdata.ingest;
 
 import dev.rhp.marketdata.common.DeadLetter;
+import dev.rhp.marketdata.common.QuoteEvents;
 import dev.rhp.marketdata.common.QuoteValidator;
 import dev.rhp.marketdata.common.RawQuote;
 import dev.rhp.marketdata.common.Topics;
@@ -38,7 +39,7 @@ class QuoteCommandHandler {
     private static final Logger log = LoggerFactory.getLogger(QuoteCommandHandler.class);
 
     private final QuoteValidator validator;
-    private final KafkaTemplate<String, String> kafka;
+    private final KafkaTemplate<String, Object> kafka;
     private final JsonMapper json;
     private final Clock clock;
     private final Tracer tracer;
@@ -46,7 +47,7 @@ class QuoteCommandHandler {
     private final Counter accepted;
     private final Counter rejected;
 
-    QuoteCommandHandler(QuoteValidator validator, KafkaTemplate<String, String> kafka, JsonMapper json,
+    QuoteCommandHandler(QuoteValidator validator, KafkaTemplate<String, Object> kafka, JsonMapper json,
                         Clock clock, MeterRegistry meters, Tracer tracer, Propagator propagator) {
         this.validator = validator;
         this.kafka = kafka;
@@ -107,7 +108,7 @@ class QuoteCommandHandler {
         }
         return switch (validator.validate(raw)) {
             case ValidationResult.Valid(var quote) -> {
-                kafka.send(Topics.VALIDATED, quote.symbol(), json.writeValueAsString(quote));
+                kafka.send(Topics.VALIDATED, quote.symbol(), QuoteEvents.toRecord(quote));
                 yield true;
             }
             case ValidationResult.Invalid(var ignored, var reason) -> {

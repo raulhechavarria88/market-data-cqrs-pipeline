@@ -20,7 +20,16 @@ spring:
       # that also commits the consumed offsets (read-process-write, exactly once).
       transaction-id-prefix: ingest-tx-
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
-      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      # Validated events are Avro, checked against the schema registry; raw records and dead
+      # letters stay JSON text.
+      value-serializer: org.springframework.kafka.support.serializer.DelegatingByTopicSerializer
+      properties:
+        spring.kafka.value.serialization.bytopic.config: "quotes\\.validated:io.apicurio.registry.serde.avro.AvroKafkaSerializer"
+        spring.kafka.value.serialization.bytopic.default: org.apache.kafka.common.serialization.StringSerializer
+        apicurio.registry.url: ${SCHEMA_REGISTRY_URL:http://localhost:8085/apis/registry/v3}
+        # The first event registers the schema; the registry's FULL compatibility rule refuses
+        # any later version that would break existing consumers.
+        apicurio.registry.auto-register: true
 management.endpoints.web.exposure.include: health,metrics,prometheus
 management.metrics.tags.application: ${spring.application.name}
 management.tracing.sampling.probability: 1.0

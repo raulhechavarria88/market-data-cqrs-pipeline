@@ -3,15 +3,18 @@ package dev.rhp.marketdata.ingest;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
+import dev.rhp.marketdata.common.QuoteEvents;
 import dev.rhp.marketdata.common.Topics;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Predicate;
+import org.apache.avro.generic.GenericRecord;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
@@ -25,10 +28,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.micrometer.tracing.test.autoconfigure.AutoConfigureTracing;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.kafka.KafkaContainer;
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
@@ -39,6 +43,14 @@ class IngestFlowIT {
     @Container
     @ServiceConnection
     static final KafkaContainer kafka = new KafkaContainer("apache/kafka:4.1.1");
+
+    @Container
+    static final SchemaRegistry registry = new SchemaRegistry();
+
+    @DynamicPropertySource
+    static void registryUrl(DynamicPropertyRegistry properties) {
+        properties.add("SCHEMA_REGISTRY_URL", registry::url);
+    }
 
     @Autowired
     MeterRegistry meters;
@@ -58,11 +70,11 @@ class IngestFlowIT {
         var validated = poll(Topics.VALIDATED, 2);
         assertThat(validated).extracting(ConsumerRecord::key).containsExactlyInAnyOrder("AAPL", "TSLA");
         var aapl = validated.stream().filter(r -> r.key().equals("AAPL")).findFirst().orElseThrow();
-        JsonNode quote = json.readTree(aapl.value());
-        assertThat(quote.get("bid").decimalValue()).isEqualByComparingTo("189.10");
-        assertThat(quote.get("volume").asLong()).isEqualTo(300);
+        var quote = QuoteEvents.fromRecord((GenericRecord) aapl.value());
+        assertThat(quote.bid()).isEqualByComparingTo("189.10");
+        assertThat(quote.volume()).isEqualTo(300);
 
-        var dead = poll(Topics.DEAD_LETTER, 3).stream().map(r -> json.readTree(r.value())).toList();
+        var dead = poll(Topics.DEAD_LETTER, 3).stream().map(r -> json.readTree((String) r.value())).toList();
         assertThat(dead).extracting(n -> n.get("reason").asString())
                 .containsExactlyInAnyOrder("crossed quote (bid > ask)", "malformed JSON", "missing field");
         assertThat(dead).extracting(n -> n.get("payload").asString())
@@ -95,6 +107,21 @@ class IngestFlowIT {
         assertThat(traceparent).startsWith("00-" + traceId + "-");
     }
 
+    /** Validated events are Avro; everything else is text. */
+    private static Map<String, Object> consumerConfig(String topic) {
+        var config = new HashMap<String, Object>(Map.of(
+                ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers(),
+                ConsumerConfig.GROUP_ID_CONFIG, "it-" + UUID.randomUUID(),
+                ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest",
+                ConsumerConfig.ISOLATION_LEVEL_CONFIG, "read_committed",
+                ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class,
+                ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class));
+        if (topic.equals(Topics.VALIDATED)) {
+            config.putAll(registry.avroConsumer());
+        }
+        return config;
+    }
+
     private static String raw(String symbol, String bid, String ask, String volume) {
         return """
                 {"symbol":"%s","bid":"%s","ask":"%s","volume":"%s","timestamp":"2026-12-11T14:30:00Z"}"""
@@ -113,15 +140,9 @@ class IngestFlowIT {
     }
 
     /** Returns the first committed record on a topic that matches, or null if none has arrived. */
-    private static ConsumerRecord<String, String> poll(String topic, Predicate<ConsumerRecord<String, String>> match) {
-        Map<String, Object> config = Map.of(
-                ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers(),
-                ConsumerConfig.GROUP_ID_CONFIG, "it-" + UUID.randomUUID(),
-                ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest",
-                ConsumerConfig.ISOLATION_LEVEL_CONFIG, "read_committed",
-                ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class,
-                ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
-        try (var consumer = new KafkaConsumer<String, String>(config)) {
+    private static ConsumerRecord<String, Object> poll(String topic, Predicate<ConsumerRecord<String, Object>> match) {
+        var config = consumerConfig(topic);
+        try (var consumer = new KafkaConsumer<String, Object>(config)) {
             consumer.subscribe(List.of(topic));
             for (int i = 0; i < 6; i++) {
                 for (var record : consumer.poll(Duration.ofMillis(500))) {
@@ -135,16 +156,10 @@ class IngestFlowIT {
     }
 
     /** Reads committed records from the start of a topic until {@code expected} have arrived. */
-    private static List<ConsumerRecord<String, String>> poll(String topic, int expected) {
-        Map<String, Object> config = Map.of(
-                ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers(),
-                ConsumerConfig.GROUP_ID_CONFIG, "it-" + UUID.randomUUID(),
-                ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest",
-                ConsumerConfig.ISOLATION_LEVEL_CONFIG, "read_committed",
-                ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class,
-                ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
-        var records = new ArrayList<ConsumerRecord<String, String>>();
-        try (var consumer = new KafkaConsumer<String, String>(config)) {
+    private static List<ConsumerRecord<String, Object>> poll(String topic, int expected) {
+        var config = consumerConfig(topic);
+        var records = new ArrayList<ConsumerRecord<String, Object>>();
+        try (var consumer = new KafkaConsumer<String, Object>(config)) {
             consumer.subscribe(List.of(topic));
             long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
             while (records.size() < expected && System.nanoTime() < deadline) {

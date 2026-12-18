@@ -3,6 +3,7 @@ package dev.rhp.marketdata.ingest;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
+import dev.rhp.marketdata.common.QuoteEvents;
 import dev.rhp.marketdata.common.Topics;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -10,10 +11,12 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Predicate;
+import org.apache.avro.generic.GenericRecord;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
@@ -27,6 +30,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
@@ -46,6 +51,14 @@ class DeadLetterReplayIT {
     @Container
     @ServiceConnection
     static final KafkaContainer kafka = new KafkaContainer("apache/kafka:4.1.1");
+
+    @Container
+    static final SchemaRegistry registry = new SchemaRegistry();
+
+    @DynamicPropertySource
+    static void registryUrl(DynamicPropertyRegistry properties) {
+        properties.add("SCHEMA_REGISTRY_URL", registry::url);
+    }
 
     @TestConfiguration
     static class Jwts {
@@ -82,7 +95,7 @@ class DeadLetterReplayIT {
         assertThat(replay.body()).contains("\"payload\":\"corrected\"");
 
         var validated = consume(Topics.VALIDATED, r -> "AMZN".equals(r.key()));
-        assertThat(json.readTree(validated.value()).get("bid").decimalValue()).isEqualByComparingTo("200.00");
+        assertThat(QuoteEvents.fromRecord((GenericRecord) validated.value()).bid()).isEqualByComparingTo("200.00");
     }
 
     @Test
@@ -153,17 +166,17 @@ class DeadLetterReplayIT {
         }
     }
 
-    private static ConsumerRecord<String, String> consume(String topic,
-                                                          Predicate<ConsumerRecord<String, String>> match) {
-        Map<String, Object> config = Map.of(
+    private static ConsumerRecord<String, Object> consume(String topic,
+                                                          Predicate<ConsumerRecord<String, Object>> match) {
+        var config = new HashMap<String, Object>(Map.of(
                 ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers(),
                 ConsumerConfig.GROUP_ID_CONFIG, "it-" + UUID.randomUUID(),
                 ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest",
                 ConsumerConfig.ISOLATION_LEVEL_CONFIG, "read_committed",
-                ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class,
-                ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
-        var seen = new ArrayList<ConsumerRecord<String, String>>();
-        try (var consumer = new KafkaConsumer<String, String>(config)) {
+                ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class));
+        config.putAll(registry.avroConsumer());
+        var seen = new ArrayList<ConsumerRecord<String, Object>>();
+        try (var consumer = new KafkaConsumer<String, Object>(config)) {
             consumer.subscribe(List.of(topic));
             long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
             while (System.nanoTime() < deadline) {

@@ -35,10 +35,10 @@ class DeadLetters {
     private static final int MAX_EMPTY_POLLS = 5;
 
     private final ConsumerFactory<String, String> consumers;
-    private final KafkaTemplate<String, String> kafka;
+    private final KafkaTemplate<String, Object> kafka;
     private final JsonMapper json;
 
-    DeadLetters(ConsumerFactory<String, String> consumers, KafkaTemplate<String, String> kafka, JsonMapper json) {
+    DeadLetters(ConsumerFactory<String, String> consumers, KafkaTemplate<String, Object> kafka, JsonMapper json) {
         this.consumers = consumers;
         this.kafka = kafka;
         this.json = json;
@@ -99,7 +99,7 @@ class DeadLetters {
      */
     String replay(Entry entry, String correctedPayload) {
         var payload = correctedPayload != null ? correctedPayload : entry.letter().payload();
-        var record = new ProducerRecord<>(Topics.RAW, entry.key(), payload);
+        var record = new ProducerRecord<String, Object>(Topics.RAW, entry.key(), payload);
         record.headers().add(REPLAY_HEADER, entry.id().getBytes(StandardCharsets.UTF_8));
         // The template is transactional, so a send outside a listener needs its own transaction.
         var result = kafka.executeInTransaction(ops -> ops.send(record)).join();

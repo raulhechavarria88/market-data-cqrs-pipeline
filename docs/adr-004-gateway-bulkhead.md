@@ -17,5 +17,5 @@ the fallback until it closed again.
 
 ## Consequences
 - Same test after the change: 30,000 requests, 0 failed, p95 16 ms (see `docs/results.md`).
-- `GatewayCircuitBreakerTest.shedsExcessConcurrentCallsWithoutOpeningTheCircuit` fails if the
+- `GatewayTest.shedsExcessConcurrentCallsWithoutOpeningTheCircuit` fails if the
   ignore rule is removed.
